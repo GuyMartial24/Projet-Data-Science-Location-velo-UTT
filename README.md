@@ -1,85 +1,149 @@
-# Projet Data Science — Analyse de la Location de Vélos
+# Projet Data Science — Analyse de la Location de Vélos en Libre-Service
 
 > TP réalisé dans le cadre du **MS Expert Big Data Engineer 2025**  
 > Université de Technologie de Troyes (UTT) — UE08 : Data Science par l'application
 
 ---
 
-## Objectifs
+## Contexte
 
-Ce projet explore un jeu de données de location de vélos en libre-service afin de :
+Un organisme de gestion d'un système de location de vélos en libre-service (type Vélib') cherche à **optimiser la planification de ses équipes de maintenance** pour répondre au mieux à la demande de ses clients.
 
-- Analyser les tendances d'utilisation selon les conditions météorologiques, les saisons et les jours fériés
-- Identifier les profils d'usagers (occasionnels vs abonnés)
-- Construire des modèles de clustering (K-Means) pour segmenter les comportements de location
-- Produire des visualisations exploratoires et analytiques
+**Mission :** Construire un modèle capable de prédire le nombre de vélos loués par heure, afin d'anticiper les pics de fréquentation et d'organiser les interventions techniques aux moments les plus opportuns.
 
----
-
-## Structure du projet
-
-```
-.
-├── data/
-│   └── input/
-├── notebook/
-│   ├── TP_velo_sujet.ipynb                          # Notebook principal
-│   ├── TP_velo_sujet_Guy_Martial_GADJEU_KAMENI.html # Export HTML
-│   ├── velo.csv                                     # Jeu de données
-│   ├── clustering_kmeans_final.png
-│   ├── clustering_kmeans_hours.png
-│   ├── graph_meteo.png
-│   ├── graph_saisons.png
-│   ├── graph_usagers.png
-│   ├── graph_vacances.png
-│   ├── heatmap_correlation_finale.png
-│   └── export_html.py
-└── requirements/
-    └── requirements.txt
-```
+La démarche suit la méthodologie du **POC (Proof of Concept)** : exploration des données, analyse exploratoire, feature engineering, puis modélisation et évaluation.
 
 ---
 
-## Analyses réalisées
+## Présentation du jeu de données
 
-| Analyse | Description |
+Le dataset `velo.csv` contient **17 379 relevés horaires** couvrant deux années de locations (2011–2012).
+
+| Variable | Type | Description |
+|---|---|---|
+| `dteday` | Date | Date du relevé |
+| `season` | Catégorielle | Saison : 1=Hiver, 2=Printemps, 3=Été, 4=Automne |
+| `mnth` | Catégorielle | Mois (1 à 12) |
+| `hr` | Catégorielle | Heure de la journée (0 à 23) |
+| `holiday` | Binaire | 1 si jour de vacances scolaires |
+| `weekday` | Catégorielle | Jour de la semaine (0=Dimanche) |
+| `weathersit` | Catégorielle | Météo : 1=Clair, 2=Brouillard, 3=Pluie légère, 4=Fortes averses |
+| `temp` | Numérique | Température en °C |
+| `atemp` | Numérique | Température ressentie en °C |
+| `hum` | Numérique | Taux d'humidité (1 664 valeurs manquantes ~9,5%) |
+| `windspeed` | Numérique | Vitesse du vent |
+| `casual` | Numérique | Locations par usagers non-abonnés |
+| `registered` | Numérique | Locations par usagers abonnés |
+| `cnt` | Numérique | **Variable cible** — nombre total de locations |
+
+**Points de vigilance identifiés lors de l'exploration :**
+- La variable `hum` présente ~9,5% de valeurs manquantes → traitées par imputation itérative
+- La variable `hum` contient des valeurs à 0, physiquement improbables (outliers)
+- `temp` et `atemp` sont quasi-parfaitement corrélées (colinéarité) → `atemp` exclue du modèle
+
+---
+
+## Analyse Exploratoire
+
+### Influence des conditions météorologiques
+
+La demande de location chute drastiquement dès l'apparition de conditions défavorables. Par temps clair, la demande médiane est maximale ; elle s'effondre sous la pluie, ce qui représente une **opportunité directe pour planifier la maintenance préventive** lors des épisodes pluvieux.
+
+<p align="center">
+  <img src="notebook/graph_meteo.png" width="600"/>
+</p>
+
+### Saisonnalité
+
+L'été et l'automne concentrent la majorité des locations grâce à des conditions climatiques favorables. L'hiver constitue la période creuse idéale pour les **révisions techniques du parc**, afin de garantir une disponibilité maximale dès le printemps.
+
+<p align="center">
+  <img src="notebook/graph_saisons.png" width="600"/>
+</p>
+
+### Impact des jours fériés et vacances
+
+La demande médiane est légèrement plus faible lors des congés scolaires, confirmant que le volume est **principalement porté par les abonnés** dans le cadre de leurs trajets domicile-travail quotidiens.
+
+<p align="center">
+  <img src="notebook/graph_vacances.png" width="600"/>
+</p>
+
+### Profil des usagers : abonnés vs occasionnels
+
+Les deux profils ont des comportements radicalement différents. Les **abonnés** génèrent deux pics intenses à 8h et 17h (trajets professionnels), tandis que les **occasionnels** affichent une courbe en dôme sur la journée, typique d'un usage de loisirs.
+
+<p align="center">
+  <img src="notebook/graph_usagers.png" width="600"/>
+</p>
+
+Cette distinction est capitale pour la maintenance : la redistribution des vélos entre stations doit s'aligner sur les besoins des abonnés en semaine, tandis que l'entretien mécanique général suit le rythme des occasionnels le week-end.
+
+---
+
+## Feature Engineering
+
+Une variable `is_rush_hour` a été créée pour capturer les heures de pointe (7h–9h et 16h–19h, en jours ouvrés non fériés). Son apport est statistiquement majeur :
+
+| Contexte | Moyenne de locations (`cnt`) |
 |---|---|
-| Météo & location | Impact de la température, humidité et vitesse du vent sur les locations |
-| Saisonnalité | Variation de la demande selon les saisons |
-| Jours fériés & vacances | Différences de comportement en jours ouvrés vs fériés |
-| Profil usagers | Comparaison abonnés (registered) vs occasionnels (casual) |
-| Corrélations | Heatmap des variables numériques |
-| Clustering K-Means | Segmentation temporelle et comportementale des locations |
+| Heure normale | ~141 vélos |
+| Heure de pointe | ~381 vélos |
+
+### Matrice de corrélations
+
+La heatmap confirme que `is_rush_hour` surpasse les variables calendaires classiques en termes de corrélation avec la cible. Elle révèle aussi la colinéarité quasi-parfaite entre `temp` et `atemp`, justifiant la suppression de l'une d'elles.
+
+<p align="center">
+  <img src="notebook/heatmap_correlation_finale.png" width="650"/>
+</p>
 
 ---
 
-## Visualisations
+## Clustering non-supervisé (K-Means)
 
-### Analyse exploratoire
+Pour explorer la structure des données sans hypothèse préalable, un **K-Means à 3 clusters** a été appliqué sur les profils horaires moyens (casual vs registered), après normalisation.
 
-<table>
-  <tr>
-    <td align="center"><img src="notebook/graph_meteo.png" width="300"/><br><sub>Impact des conditions météo</sub></td>
-    <td align="center"><img src="notebook/graph_saisons.png" width="300"/><br><sub>Variation saisonnière</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="notebook/graph_usagers.png" width="300"/><br><sub>Profil des usagers (abonnés vs occasionnels)</sub></td>
-    <td align="center"><img src="notebook/graph_vacances.png" width="300"/><br><sub>Impact jours fériés & vacances</sub></td>
-  </tr>
-</table>
+### Segmentation par heure de la journée
 
-### Corrélations & Clustering
+<p align="center">
+  <img src="notebook/clustering_kmeans_hours.png" width="600"/>
+</p>
 
-<table>
-  <tr>
-    <td align="center"><img src="notebook/heatmap_correlation_finale.png" width="300"/><br><sub>Heatmap des corrélations</sub></td>
-    <td align="center"><img src="notebook/clustering_kmeans_final.png" width="300"/><br><sub>Clustering K-Means (résultat final)</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="notebook/clustering_kmeans_hours.png" width="300"/><br><sub>Clustering K-Means par heure</sub></td>
-    <td></td>
-  </tr>
-</table>
+### Résultat final : 3 profils d'usage distincts
+
+<p align="center">
+  <img src="notebook/clustering_kmeans_final.png" width="650"/>
+</p>
+
+| Cluster | Heures concernées | Profil |
+|---|---|---|
+| Activité faible | Nuit (0h–6h) | Fenêtre idéale pour la maintenance lourde |
+| Activité modérée | Journée hors pics | Usage mixte loisirs / proximité |
+| Pics pendulaires | 8h et 17h–18h | Disponibilité maximale requise |
+
+---
+
+## Modélisation Prédictive
+
+### Pipeline de prétraitement
+
+1. **Imputation itérative** des valeurs manquantes de `hum` (basée sur les corrélations avec les autres variables)
+2. **Encodage One-Hot** des variables catégorielles (`season`, `weathersit`, `weekday`) avec `drop_first=True` pour éviter la multicollinéarité
+3. **Séparation** : 80% entraînement / 20% test (`random_state=42`)
+
+### Résultats
+
+Un modèle de **Régression Linéaire** a été utilisé comme baseline, puis régularisé (Ridge / Lasso) et optimisé par **GridSearchCV**.
+
+| Modèle | R² (test) |
+|---|---|
+| Régression Linéaire (baseline) | ~0.59 |
+| Ridge (α=1.0) | 0.591 |
+| Lasso (α=1.08) | 0.584 |
+| Ridge optimisé (GridSearchCV, α=0.1) | 0.583 |
+
+Le score R² ≈ 0.59 représente le **plafond de la régression linéaire** sur ce jeu de données. Les erreurs résiduelles traduisent la non-linéarité des relations (pics horaires, interactions météo×heure), ce qui justifie le recours à des modèles plus complexes comme les **Random Forests** pour la suite.
 
 ---
 
